@@ -1,0 +1,89 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-test:
+    name: Lint and Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./SRE-AI-infra
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install flake8 pytest
+
+      - name: Lint with flake8
+        run: |
+          # stop the build if there are Python syntax errors or import errors
+          flake8 src/ --count --select=E9,F6,F7,F8 --show --per-file-avg
+
+      - name: Run tests
+        run: |
+          pytest src/ -v
+
+      - name: Terraform Format Check
+        uses: ./github-actions/terraform-fmt
+        with:
+          directory: infra/
+
+      - name: Terraform Validate
+        id: tfvalidate
+        uses: ./github-actions/terraform-validate
+        with:
+          directory: infra/
+
+      - name: Kubeval Validation
+        run: |
+          curl -sSL https://github.com/instrumenta/kubeval/releases/download/0.16.1/kubeval-linux-amd64.tar.gz | tar -xzf - -C /tmp
+          /tmp/kubeval ./k8s/
+
+  deploy:
+    name: Deploy
+    needs: lint-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./SRE-AI-infra
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve
+
+      - name: Deploy K8s workloads
+        run: kubectl apply -k k8s/
+
+      - name: Post-deployment verification
+        run: |
+          echo "🌐 Checking service status..."
+          kubectl get pods -n default -l app=ai-training
+          kubectl get services -n default -l app=ai-training

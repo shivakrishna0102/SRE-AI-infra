@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-training
+  namespace: default
+  labels:
+    app: ai-training
+    environment: {{ .Values.environment }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ai-training
+  template:
+    metadata:
+      labels:
+        app: ai-training
+    spec:
+      containers:
+        - name: ai-training
+          image: python:3.11-slim
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          command: ["python", "src/train.py"]
+          workingDir: "/app"
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: ENVIRONMENT
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-training-service
+  namespace: default
+  labels:
+    app: ai-training
+    environment: {{ .Values.environment }}
+spec:
+  type: ClusterIP
+  selector:
+    app: ai-training
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpu-monitor
+  namespace: kube-system
+  labels:
+    app: gpu-monitor
+spec:
+  selector:
+    matchLabels:
+      app: gpu-monitor
+  template:
+    metadata:
+      labels:
+        app: gpu-monitor
+    spec:
+      serviceAccountName: gpu-monitor
+      hostPID: true
+      containers:
+        - name: gpu-monitor
+          image: nvidia/k8s-device-plugin:latest
+          resources:
+            limits:
+              nvidia.com/gpu: "1"
+          securityContext:
+            privileged: true
+      restartPolicy: Always
